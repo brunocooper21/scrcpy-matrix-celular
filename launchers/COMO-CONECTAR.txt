@@ -1,0 +1,47 @@
+SCRCPY MATRIX CELULAR - COMO CONECTAR
+Use somente seu proprio aparelho ou ambiente autorizado. Qualquer Android compativel com scrcpy 1.24, apos autorizacao.
+PRIMEIRA CONFIGURACAO POR CABO
+1. No Android, abra Configuracoes > Sobre o telefone > Informacoes do software.
+2. Toque 7 vezes em Numero de compilacao e confirme o desbloqueio, se solicitado.
+3. Volte a Configuracoes > Opcoes do desenvolvedor > ative Depuracao USB.
+4. Conecte apenas o seu celular ao notebook com cabo USB de dados e desbloqueie a tela.
+5. Confirme a solicitacao de depuracao no celular, somente se confiar no notebook.
+   Se desejar confiar neste PC, marque Sempre permitir deste computador.
+6. Conecte o celular e o computador a uma rede Wi-Fi PRIVADA e confiavel.
+7. Abra ABRIR-MATRIX.cmd e escolha 1 (Conectar via cabo USB). O assistente identifica
+   automaticamente o unico celular autorizado, sem pedir serial.
+8. O programa mostra CONECTADO VIA CABO USB e pergunta se permite coletar dados para Wi-Fi. S consulta o IP; N inicia somente pelo cabo. Depois confira o IP encontrado.
+   Responda N para continuar pelo cabo ou S para ativar TCP 5555 e salvar a conexao.
+   Nao sera ativado sem esta confirmacao.
+9. O assistente verifica se o aparelho conectado tem a mesma identidade (serial confirmado pelo ADB).
+   Se confirmar, mostra WI-FI CONFIGURADO e abre o espelhamento.
+10. Depois da configuracao, a tela oferece as duas conexoes. Escolha 2 para Wi-Fi. Reutiliza o endereco salvo, sem digitar o serial.
+    Se o IP mudar ou a depuracao Wi-Fi for desativada, configure por cabo novamente.
+
+COMO FUNCIONA (SEM PRECISAR DIGITAR ESTES COMANDOS)
+O programa executa ADB devices, getprop do serial, ip route (somente WLAN),
+tcpip 5555 apos sua confirmacao, connect IP:5555 e verifica identidade pelo ADB.
+O endereco precisa pertencer a uma rede IPv4 privada. Nao procura outros IPs.
+O serial e IP ficam somente no seu perfil local do Windows, em:
+%LOCALAPPDATA%\ScrcpyMatrix\celular-wifi-v1.local
+Nao compartilhe esse arquivo ou seus dados. Nao fica no ZIP nem no GitHub.
+
+USO E SEGURANCA
+- Opcao 1 conecta por cabo sem digitar serial; se ja houver perfil, abre direto.
+- Opcao 3 depois de configurar permite refazer o Wi-Fi pelo cabo (se necessario).
+- Opcao 4 executa autotestes internos sem aparelho.
+- Opcao 6 oferece a verificacao de dependencias e instalacao opcional de OCR.
+- Opcao 7 desativa o ADB por Wi-Fi do aparelho confirmado apos nova confirmacao.
+- ADB TCP/5555 nao deve ficar acessivel em rede publica ou pela Internet.
+- Caso haja falha apos ativacao, mantenha o cabo e confira a depuracao no aparelho.
+  A tentativa de restaurar modo USB so atua no aparelho cuja identidade foi confirmada.
+- Android pode pedir nova autorizacao se sua chave mudar. Nao contornamos essa protecao.
+
+O painel STATUS DAS CONEXOES, antes do espelhamento, mostra USB e Wi-Fi verificados.
+A opcao Sempre permitir memoriza a confianca no computador, nao liga Wi-Fi.
+O Wi-Fi so reconecta automaticamente se IP, rede e depuracao permanecerem ativos.
+ADB TCP legado nao e criptografado; use somente rede privada e desative ao terminar.
+
+CLIQUE DIRETO: scrcpy.exe prioriza um unico USB autorizado. Sem USB, usa somente o perfil Wi-Fi previamente confirmado. Se USB estiver sem autorizacao ou houver mais de um USB, nao conecta em outro aparelho. Com perfil salvo, outro celular USB autorizado pode ser usado e escolhe se deseja configurar Wi-Fi para ele; o perfil anterior so muda mediante confirmacao.
+
+Nenhum IP Wi-Fi e consultado antes de aceitar a coleta. A autorizacao ADB no Android e sempre obrigatoria; o serial precisa coincidir com o celular escolhido.

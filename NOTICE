@@ -1,0 +1,20 @@
+Matrix Celular - adaptação independente de Genymobile/scrcpy v1.24 (2026)
+
+Base original:
+Genymobile/scrcpy - https://github.com/Genymobile/scrcpy
+Tag v1.24 - commit ef13d394fd83a2c534d86f2dbc188f4324a6ee34
+Copyright e créditos originais: Genymobile, Romain Vimont e demais contribuidores, conforme os avisos upstream.
+Licença original: Apache License, Version 2.0 (arquivo LICENSE).
+
+Modificações da adaptação Matrix Celular:
+painel visual Matrix, editor de ações/fluxos, biblioteca local, agenda, OCR,
+integração local opt-in e assistente de conexão USB/Wi-Fi com consentimento
+e validação de identidade. Consulte CHANGELOG.md e docs/ARQUIVOS-MODIFICADOS.md.
+
+Projeto independente, não oficial, sem associação comercial ou endosso da
+Genymobile ou dos mantenedores originais. Marcas e créditos de terceiros
+permanecem com seus titulares. Consultar THIRD-PARTY-NOTICES.md.
+
+A licença Apache-2.0 rege a fonte do programa conforme os avisos existentes;
+as dependências têm licenças próprias. Não inclua binários de terceiros
+sem satisfazer as obrigações específicas da combinação e distribuição.

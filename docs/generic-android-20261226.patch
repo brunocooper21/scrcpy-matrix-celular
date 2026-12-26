@@ -1,0 +1,377 @@
+--- a/app/src/flow_wifi_setup.inc
++++ b/app/src/flow_wifi_setup.inc
+@@ -79,18 +79,15 @@
+ }
+ 
+ static bool
+-sc_matrix_model_ok(const char *model) {
+-    return model && (!strcmp(model, "SM_J530G") || !strcmp(model, "SM-J530G"));
+-}
+-
+-static bool
+ sc_matrix_identity_ok(struct sc_intr *intr, const char *target,
+                       const char *expected) {
+     char *serial = sc_adb_getprop(intr, target, "ro.serialno", SC_ADB_SILENT);
+-    char *model = sc_adb_getprop(intr, target, "ro.product.model", SC_ADB_SILENT);
+-    bool ok = sc_j5_identity_matches(expected, serial) && sc_matrix_model_ok(model);
++    /* Model names are metadata, not an authorization or identity criterion.
++     * ADB authorization and the exact serial of the explicitly selected USB
++     * phone remain mandatory. Never substitute a different device. */
++    bool ok = sc_matrix_serial_valid(expected) &&
++        sc_j5_identity_matches(expected, serial);
+     free(serial);
+-    free(model);
+     return ok;
+ }
+ 
+@@ -103,7 +100,7 @@
+     struct sc_adb_device d;
+     *present = sc_adb_select_device(intr, &selector, SC_ADB_SILENT, &d);
+     if (!*present) return false;
+-    bool ok = sc_matrix_model_ok(d.model) && sc_matrix_identity_ok(intr, d.serial, serial);
++    bool ok = sc_matrix_identity_ok(intr, d.serial, serial);
+     sc_adb_device_destroy(&d);
+     return ok;
+ }
+@@ -189,10 +186,8 @@
+ static char *
+ sc_matrix_configure_wifi_mode(bool initial_usb, bool *via_usb) {
+     if (via_usb) *via_usb = false;
+-    puts("CONFIGURACAO INICIAL POR CABO USB");
+-    puts("No Android, autorize apenas o seu computador confiavel.");
+-    puts("Para as proximas conexoes, marque Sempre permitir deste computador, se desejar.");
+-    puts("Conecte apenas o seu celular autorizado e confirme a depuracao no Android.");
++    puts("\nVerificando a conexao USB...");
++    puts("Autorize no Android somente se confiar neste computador.");
+     if (!sc_j5_prepare_adb(true)) {
+         puts("Nao foi possivel selecionar um ADB conhecido. Verifique as dependencias.");
+         return NULL;
+@@ -207,17 +202,59 @@
+     if (!sc_adb_start_server(&intr, SC_ADB_SILENT) ||
+         !sc_adb_select_device(&intr, &selector, 0, &usb)) goto finish;
+     selected = true;
+-    if (!sc_matrix_model_ok(usb.model)) {
+-        puts("Modelo fora da compatibilidade desta candidata (SM-J530G).");
+-        goto finish;
+-    }
+     serial = sc_adb_getprop(&intr, usb.serial, "ro.serialno", SC_ADB_SILENT);
+     if (!sc_matrix_serial_valid(serial) || !sc_j5_identity_matches(usb.serial, serial)) {
+         puts("Identidade do celular USB nao confirmada.");
+         goto finish;
+     }
++    /* Keep the connection wizard visually separate from diagnostics. */
++    puts("\n========================================================");
++    puts("                      SCRCPY MATRIX");
++    puts("========================================================");
++#ifdef __WINDOWS__
++    HANDLE console_out = GetStdHandle(STD_OUTPUT_HANDLE);
++    CONSOLE_SCREEN_BUFFER_INFO original_color;
++    bool color_ok = GetConsoleScreenBufferInfo(console_out, &original_color);
++    if (color_ok) SetConsoleTextAttribute(console_out,
++        (original_color.wAttributes & 0xfff0) | FOREGROUND_GREEN | FOREGROUND_INTENSITY);
++#endif
++    puts("  [OK]  CONECTADO VIA CABO USB");
++#ifdef __WINDOWS__
++    if (color_ok) SetConsoleTextAttribute(console_out, original_color.wAttributes);
++#endif
++    puts("        Autorizacao do Android confirmada.");
++    puts("--------------------------------------------------------");
++    /* A matching previously saved profile does not need another collection.
++     * If the user connects a different USB phone, ask before any WLAN query. */
++    MatrixWifiProfile existing_profile;
++    if (initial_usb && sc_matrix_profile_load(&existing_profile) &&
++            sc_j5_identity_matches(existing_profile.serial, serial)) {
++        if (sc_matrix_identity_ok(&intr, usb.serial, serial)) {
++            if (via_usb) *via_usb = true;
++            result = strdup(usb.serial);
++        }
++        goto finish;
++    }
++    puts("\n  COMO DESEJA CONTINUAR?\n");
++    puts("  [S]  CONFIGURAR CONEXAO WI-FI");
++    puts("       Permitir consulta do IP e identidade deste celular.");
++    puts("");
++    puts("  [N]  INICIAR SOMENTE VIA CABO USB");
++    puts("       Abrir sem consultar o IP Wi-Fi.");
++    puts("\n========================================================");
++    fputs("  Escolha [S/N]: ", stdout);
++    fflush(stdout);
++    char answer[16];
++    if (!fgets(answer, sizeof(answer), stdin) || !sc_matrix_setup_confirmed(answer)) {
++        puts("Coleta de IP Wi-Fi nao autorizada. Nenhuma configuracao Wi-Fi alterada.");
++        if (initial_usb && sc_matrix_identity_ok(&intr, usb.serial, serial)) {
++            puts("Continuando somente via cabo USB.");
++            if (via_usb) *via_usb = true;
++            result = strdup(usb.serial);
++        }
++        goto finish;
++    }
+     ip = sc_adb_get_device_ip(&intr, usb.serial, SC_ADB_SILENT);
+-    puts("DISPOSITIVO CONFIGURADO VIA USB.");
+     if (!sc_matrix_private_ipv4(ip)) {
+         puts("Endereco Wi-Fi privado nao encontrado. Confira a rede.");
+         if (initial_usb && sc_matrix_identity_ok(&intr, usb.serial, serial)) {
+@@ -227,13 +264,20 @@
+         }
+         goto finish;
+     }
+-    printf("IP Wi-Fi encontrado: %s\n", ip);
+-    puts("Confirme que esta e uma rede Wi-Fi PRIVADA e confiavel.");
+-    puts("ADB TCP legado (porta 5555) nao e criptografado; use somente rede privada confiavel.");
++    puts("\n========================================================");
++    puts("                  CONFIGURACAO WI-FI");
++    puts("========================================================");
++    printf("  IP Wi-Fi encontrado: %s\n", ip);
++    puts("  Use apenas uma rede privada e confiavel.");
++    puts("  ADB TCP/5555 nao e criptografado.");
++    puts("--------------------------------------------------------");
++    puts("\n  [S]  CONFIRMAR WI-FI E GUARDAR NESTE PC");
+     puts(initial_usb ?
+-        "Deseja configurar Wi-Fi TAMBEM e guardar a conexao apenas neste PC? [S/N]" :
+-        "Ativar e conectar agora, guardando IP e serial SOMENTE no seu perfil local? [S/N]");
+-    char answer[16];
++        "  [N]  CONTINUAR SOMENTE VIA CABO USB" :
++        "  [N]  CANCELAR CONFIGURACAO WI-FI");
++    puts("\n========================================================");
++    fputs("  Escolha [S/N]: ", stdout);
++    fflush(stdout);
+     if (!fgets(answer, sizeof(answer), stdin) || !sc_matrix_setup_confirmed(answer)) {
+         puts("Depuracao Wi-Fi nao foi alterada.");
+         if (initial_usb && sc_matrix_identity_ok(&intr, usb.serial, serial)) {
+@@ -346,8 +390,9 @@
+ 
+ 
+ /* USB menu entry: the user explicitly chose cable mode. Select exactly one
+- * authorized USB device, verify model/identity, never enable TCP or change
+- * authorization. If a profile exists, stay bound to that same phone. */
++ * authorized USB device and confirm its identity, regardless of model.
++ * A saved Wi-Fi profile is not a restriction on an explicit cable connection;
++ * it is used only for Wi-Fi reconnect and is not overwritten by USB. */
+ static char *
+ sc_matrix_open_usb(void) {
+     if (!sc_j5_prepare_adb(true)) return NULL;
+@@ -358,16 +403,13 @@
+     char *result = NULL;
+     if (sc_adb_start_server(&intr, SC_ADB_SILENT) &&
+         sc_adb_select_device(&intr, &selector, 0, &usb)) {
+-        MatrixWifiProfile profile;
+-        bool has_profile = sc_matrix_profile_load(&profile);
+-        if (sc_matrix_model_ok(usb.model) && sc_matrix_serial_valid(usb.serial)
+-                && (!has_profile || sc_j5_identity_matches(profile.serial, usb.serial))
++        if (sc_matrix_serial_valid(usb.serial)
+                 && sc_matrix_identity_ok(&intr, usb.serial, usb.serial)) {
+             puts("DISPOSITIVO CONFIGURADO - CELULAR via USB.");
+             result = strdup(usb.serial);
+             sc_matrix_print_connections(&intr, usb.serial, NULL);
+         } else {
+-            puts("Celular nao corresponde ao modelo ou identidade autorizada. Nenhum espelhamento iniciado.");
++            puts("Identidade do celular autorizado nao confirmada. Nenhum espelhamento iniciado.");
+         }
+         sc_adb_device_destroy(&usb);
+     } else {
+@@ -376,3 +418,29 @@
+     sc_intr_destroy(&intr);
+     return result;
+ }
++
++/* Default icon: prefer an explicitly attached USB phone. Never fall back to
++ * the previous Wi-Fi phone if USB is present but unauthorized or ambiguous.
++ * If no USB exists, only a saved, identity-verified Wi-Fi profile is used. */
++static char *
++sc_matrix_default_connection(bool *via_usb) {
++    *via_usb = false;
++    if (!sc_j5_prepare_adb(true)) return NULL;
++    struct sc_intr intr;
++    if (!sc_intr_init(&intr)) return NULL;
++    size_t usb_count = 0;
++    bool ok = sc_adb_start_server(&intr, SC_ADB_SILENT) &&
++        sc_adb_count_usb(&intr, SC_ADB_SILENT, &usb_count);
++    sc_intr_destroy(&intr);
++    if (!ok) return NULL;
++    if (usb_count > 1) {
++        puts("Conecte somente um celular USB autorizado. Nenhum aparelho foi selecionado.");
++        return NULL;
++    }
++    MatrixWifiProfile profile;
++    bool saved = sc_matrix_profile_load(&profile);
++    if (usb_count == 1) {
++        return sc_matrix_configure_wifi_mode(true, via_usb);
++    }
++    return saved ? sc_matrix_reconnect_wifi() : NULL;
++}
+--- a/app/src/main.c
++++ b/app/src/main.c
+@@ -206,9 +206,8 @@
+         argc = 1;
+     }
+     if (argc == 2 && !strcmp(argv[1], "--conectar-usb-celular")) {
+-        prepared_wifi = sc_matrix_open_usb();
++        prepared_wifi = sc_matrix_configure_wifi_mode(true, &prepared_usb);
+         if (!prepared_wifi) return SCRCPY_EXIT_FAILURE;
+-        prepared_usb = true;
+         argc = 1;
+     }
+     if (argc == 2 && !strcmp(argv[1], "--desativar-wifi-celular")) {
+@@ -257,19 +256,14 @@
+ #ifdef __WINDOWS__
+     if (argc == 1) {
+         if (!wifi_serial) {
+-            MatrixWifiProfile profile;
+-            if (sc_matrix_profile_load(&profile)) {
+-                wifi_serial = sc_matrix_reconnect_wifi();
+-            } else {
+-                wifi_serial = sc_j5_pick_wifi();
+-            }
++            wifi_serial = sc_matrix_default_connection(&prepared_usb);
+         }
+         if (!wifi_serial) {
+             SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "scrcpy Matrix - Celular",
+-                "Celular nao confirmado pelo Wi-Fi no ADB atual.\n"
+-                "Use o assistente de configuracao inicial por cabo no lancador.\n"
+-                "Restabeleca a conexao Wi-Fi como de costume e tente novamente.\n"
+-                "Nenhum aparelho USB sera selecionado.", NULL);
++                "Nenhum celular autorizado foi confirmado.\n"
++                "Conecte somente um celular USB e autorize no Android.\n"
++                "Use ABRIR-MATRIX.cmd para configurar Wi-Fi se desejar.\n"
++                "Nenhum outro aparelho foi selecionado.", NULL);
+             return SCRCPY_EXIT_FAILURE;
+         }
+         args.opts.serial = wifi_serial;
+--- a/app/src/adb/adb.c
++++ b/app/src/adb/adb.c
+@@ -450,6 +450,20 @@
+     ok = sc_adb_parse_devices(buf, out_vec);
+     free(buf);
+     return ok;
++}
++
++/* Includes unauthorized or offline USB transports: when one exists,
++ * a default USB attempt must never silently fall back to another phone. */
++bool
++sc_adb_count_usb(struct sc_intr *intr, unsigned flags, size_t *count) {
++    struct sc_vec_adb_devices vec = SC_VECTOR_INITIALIZER;
++    if (!sc_adb_list_devices(intr, flags, &vec)) return false;
++    *count = 0;
++    for (size_t i = 0; i < vec.size; ++i) {
++        if (sc_adb_device_get_type(vec.data[i].serial) == SC_ADB_DEVICE_TYPE_USB) ++*count;
++    }
++    sc_adb_devices_destroy(&vec);
++    return true;
+ }
+ 
+ static bool
+--- a/app/src/adb/adb.h
++++ b/app/src/adb/adb.h
+@@ -33,6 +33,10 @@
+ 
+ bool
+ sc_adb_test_j5_wifi(void);
++
++/* Count USB transports, including unauthorized ones, without selecting. */
++bool
++sc_adb_count_usb(struct sc_intr *intr, unsigned flags, size_t *count);
+ 
+ sc_pid
+ sc_adb_execute(const char *const argv[], unsigned flags);
+--- a/tests/test_wifi_setup.py
++++ b/tests/test_wifi_setup.py
+@@ -24,33 +24,35 @@
+ struct sc_adb_device {char *serial,*model;};
+ struct sc_adb_device_selector {int type;const char *serial;};
+ typedef struct {char serial[65];char ip[16];} MatrixWifiProfile;
+-static const char *reply;
+-static bool authorized,wrong_model,remote_mismatch,change_ip,connect_success,connected,saved,already,multiple_usb,usb_mismatch,no_wlan;
++static const char *reply, *reply2;
++static unsigned n_reply;
++static bool authorized,wrong_model,remote_mismatch,change_ip,connect_success,connected,saved,already,multiple_usb,usb_mismatch,no_wlan,no_usb;
+ static unsigned n_tcp,n_conn,n_usb,n_disc,n_ip;
+ static MatrixWifiProfile profile;
+ static void reset(void) {
+- reply="S\n"; authorized=true; wrong_model=false; remote_mismatch=false;
+- change_ip=false; connect_success=true; connected=false;saved=false;already=false;multiple_usb=false;usb_mismatch=false;no_wlan=false;
++ reply="S\n";reply2=NULL;n_reply=0; authorized=true; wrong_model=false; remote_mismatch=false;
++ change_ip=false; connect_success=true; connected=false;saved=false;already=false;multiple_usb=false;usb_mismatch=false;no_wlan=false;no_usb=false;
+  n_tcp=n_conn=n_usb=n_disc=n_ip=0;
+ }
+ static bool sc_j5_prepare_adb(bool a) {(void)a;return true;}
+ static bool sc_intr_init(struct sc_intr *i) {(void)i;return true;}
+ static void sc_intr_destroy(struct sc_intr *i) {(void)i;}
+ static bool sc_adb_start_server(struct sc_intr *i,unsigned f){(void)i;(void)f;return true;}
++static bool sc_adb_count_usb(struct sc_intr *i,unsigned f,size_t *n){(void)i;(void)f;*n=no_usb?0:multiple_usb?2:1;return true;}
+ static bool sc_adb_select_device(struct sc_intr *i,const struct sc_adb_device_selector *s,unsigned f,struct sc_adb_device *d) {
+  (void)i;(void)f;
+  bool usb=s->type==SC_ADB_DEVICE_SELECT_USB;
+- if(usb?(!authorized||multiple_usb):!connected)return false;
++ if(usb?(!authorized||multiple_usb||no_usb):!connected)return false;
+  if(!usb)assert(!strcmp(s->serial,"192.168.50.23:5555"));
+  d->serial=strdup(usb?"SYNTHETIC-A":s->serial);
+- d->model=strdup(wrong_model?"OTHER":"SM-J530G");return true;
++ d->model=strdup(wrong_model?"SM-M526B":"SM-J530G");return true;
+ }
+ static void sc_adb_device_destroy(struct sc_adb_device *d){free(d->serial);free(d->model);}
+ static char *sc_adb_getprop(struct sc_intr *i,const char *target,const char *prop,unsigned f) {
+  (void)i;(void)f;bool remote=strchr(target,':')!=NULL;
+  if(remote?!connected:!authorized)return NULL;
+  if(!strcmp(prop,"ro.serialno"))return strdup(((remote&&remote_mismatch)||(!remote&&usb_mismatch))?"SYNTHETIC-B":"SYNTHETIC-A");
+- if(!strcmp(prop,"ro.product.model"))return strdup(wrong_model?"OTHER":"SM-J530G");
++ if(!strcmp(prop,"ro.product.model"))return strdup(wrong_model?"SM-M526B":"SM-J530G");
+  if(!strcmp(prop,"service.adb.tcp.port"))return strdup(already?"5555":"-1");
+  return NULL;
+ }
+@@ -74,10 +76,10 @@
+ static bool sc_matrix_profile_save(const MatrixWifiProfile *p) {profile=*p;saved=true;return true;}
+ static bool sc_matrix_profile_load(MatrixWifiProfile *p){if(!saved)return false;*p=profile;return true;}
+ static void SDL_Delay(unsigned ms){(void)ms;}
+-static char *fake_fgets(char *buf,int n,FILE *file){(void)file;if(!reply)return NULL;snprintf(buf,n,"%s",reply);return buf;}
++static char *fake_fgets(char *buf,int n,FILE *file){(void)file;const char *chosen=(n_reply++==1&&reply2)?reply2:reply;if(!chosen)return NULL;snprintf(buf,n,"%s",chosen);return buf;}
+ #define fgets fake_fgets
+ '''
+-funcs=['sc_matrix_model_ok','sc_matrix_identity_ok','sc_matrix_connection_status','sc_matrix_print_connections','sc_matrix_connected_target','sc_matrix_connect_target','sc_matrix_configure_wifi_mode','sc_matrix_configure_wifi','sc_matrix_reconnect_wifi','sc_matrix_disable_wifi','sc_matrix_open_usb']
++funcs=['sc_matrix_identity_ok','sc_matrix_connection_status','sc_matrix_print_connections','sc_matrix_connected_target','sc_matrix_connect_target','sc_matrix_configure_wifi_mode','sc_matrix_configure_wifi','sc_matrix_reconnect_wifi','sc_matrix_disable_wifi','sc_matrix_open_usb','sc_matrix_default_connection']
+ post=r'''
+ #undef fgets
+ int main(void) {
+@@ -108,10 +110,10 @@
+  CK(!sc_matrix_setup_confirmed("S extra\n"));
+  CK(!sc_matrix_setup_confirmed(NULL));
+  char *r;
+- reset();reply="N\n";r=sc_matrix_configure_wifi();CK(!r&&!n_tcp&&!n_conn&&!saved);
++ reset();reply="N\n";r=sc_matrix_configure_wifi();CK(!r&&!n_tcp&&!n_conn&&!saved&&!n_ip);
+  reset();reply=NULL;r=sc_matrix_configure_wifi();CK(!r&&!n_tcp&&!n_conn&&!saved);
+  reset();authorized=false;r=sc_matrix_configure_wifi();CK(!r&&!n_tcp&&!n_conn&&!saved);
+- reset();wrong_model=true;r=sc_matrix_configure_wifi();CK(!r&&!n_tcp&&!n_conn&&!saved);
++ reset();wrong_model=true;r=sc_matrix_configure_wifi();CK(r&&n_tcp==1&&n_conn==1&&saved);free(r);
+  reset();change_ip=true;r=sc_matrix_configure_wifi();CK(!r&&!n_tcp&&!n_conn&&!saved);
+  reset();r=sc_matrix_configure_wifi();CK(r&&!strcmp(r,"192.168.50.23:5555")&&n_tcp==1&&n_conn==1&&saved);free(r);
+  CK(!strcmp(profile.serial,"SYNTHETIC-A")&&!strcmp(profile.ip,"192.168.50.23"));
+@@ -128,16 +130,27 @@
+  reset();r=sc_matrix_open_usb();CK(r&&!strcmp(r,"SYNTHETIC-A")&&!n_tcp&&!n_conn&&!saved);free(r);
+  reset();authorized=false;CK(!sc_matrix_open_usb()&&!n_tcp&&!n_conn);
+  reset();multiple_usb=true;CK(!sc_matrix_open_usb()&&!n_tcp&&!n_conn);
+- reset();wrong_model=true;CK(!sc_matrix_open_usb()&&!n_tcp&&!n_conn);
++ reset();wrong_model=true;r=sc_matrix_open_usb();CK(r&&!strcmp(r,"SYNTHETIC-A")&&!n_tcp&&!n_conn);free(r);
+  reset();usb_mismatch=true;CK(!sc_matrix_open_usb()&&!n_tcp&&!n_conn);
+- reset();saved=true;strcpy(profile.serial,"SYNTHETIC-B");CK(!sc_matrix_open_usb()&&!n_tcp&&!n_conn);
++ reset();saved=true;strcpy(profile.serial,"SYNTHETIC-B");r=sc_matrix_open_usb();CK(r&&!strcmp(r,"SYNTHETIC-A")&&!n_tcp&&!n_conn&&!strcmp(profile.serial,"SYNTHETIC-B"));free(r);
+  reset();saved=true;strcpy(profile.serial,"SYNTHETIC-A");r=sc_matrix_open_usb();CK(r&&!strcmp(r,"SYNTHETIC-A")&&!n_tcp&&!n_conn);free(r);
+  bool via_usb=false;
+  reset();reply="N\n";r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(r&&via_usb&&!strcmp(r,"SYNTHETIC-A")&&!n_tcp&&!n_conn&&!saved);free(r);
+  reset();no_wlan=true;r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(r&&via_usb&&!n_tcp&&!n_conn&&!saved);free(r);
+  reset();reply="S\n";r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(r&&!via_usb&&!strcmp(r,"192.168.50.23:5555")&&n_tcp==1&&n_conn==1&&saved);free(r);
+- reset();wrong_model=true;r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(!r&&!via_usb&&!n_tcp&&!n_conn);
++ reset();wrong_model=true;reply="N\n";r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(r&&via_usb&&!n_tcp&&!n_conn);free(r);
+  reset();change_ip=true;r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(!r&&!via_usb&&!n_tcp&&!n_conn);
++ /* Direct-icon behavior: no fallback when USB is present but not authorized. */
++ reset();wrong_model=true;reply="N\n";r=sc_matrix_default_connection(&via_usb);CK(r&&via_usb&&!strcmp(r,"SYNTHETIC-A")&&!n_tcp&&!n_conn);free(r);
++ reset();saved=true;strcpy(profile.serial,"SYNTHETIC-B");reply="N\n";r=sc_matrix_default_connection(&via_usb);CK(r&&via_usb&&!n_conn&&!n_ip&&!strcmp(profile.serial,"SYNTHETIC-B"));free(r);
++ reset();saved=true;strcpy(profile.serial,"SYNTHETIC-A");strcpy(profile.ip,"192.168.50.23");authorized=false;r=sc_matrix_default_connection(&via_usb);CK(!r&&!via_usb&&!n_conn&&!n_tcp);
++ reset();multiple_usb=true;saved=true;strcpy(profile.serial,"SYNTHETIC-A");strcpy(profile.ip,"192.168.50.23");r=sc_matrix_default_connection(&via_usb);CK(!r&&!n_conn&&!n_tcp);
++ reset();no_usb=true;saved=true;strcpy(profile.serial,"SYNTHETIC-A");strcpy(profile.ip,"192.168.50.23");r=sc_matrix_default_connection(&via_usb);CK(r&&!via_usb&&n_conn==1);free(r);
++ reset();no_usb=true;r=sc_matrix_default_connection(&via_usb);CK(!r&&!n_conn);
++ reset();wrong_model=true;usb_mismatch=true;r=sc_matrix_default_connection(&via_usb);CK(!r&&!n_conn&&!n_tcp);
++ reset();reply="N\n";r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(r&&via_usb&&!n_ip&&!n_tcp&&!n_conn&&!saved);free(r);
++ reset();reply2="N\n";r=sc_matrix_configure_wifi_mode(true,&via_usb);CK(r&&via_usb&&n_ip==1&&!n_tcp&&!n_conn&&!saved);free(r);
++ reset();saved=true;strcpy(profile.serial,"SYNTHETIC-A");strcpy(profile.ip,"192.168.50.23");reply=NULL;r=sc_matrix_default_connection(&via_usb);CK(r&&via_usb&&!n_ip&&!n_tcp&&!n_conn&&!n_reply);free(r);
+  struct sc_intr fixture;
+  reset();CK(sc_matrix_connection_status(&fixture,"SYNTHETIC-A",NULL)==MATRIX_STATUS_USB);
+  strcpy(profile.serial,"SYNTHETIC-A");strcpy(profile.ip,"192.168.50.23");saved=true;connected=true;

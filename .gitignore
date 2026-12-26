@@ -1,0 +1,34 @@
+build/
+/dist/
+/build-*/
+/build_*/
+/release-*/
+.idea/
+.gradle/
+/x/
+local.properties
+
+# Matrix: ignore personal data, configuration, build outputs and captures.
+/Integracao/
+/Banco Scrcpy J5/
+/Fluxos/
+/Blocos/
+/Comandos/
+/Imagens/
+/Logica dos fluxos/
+/app/prebuilt-deps/data/
+*.j5fluxo
+*.j5bloco
+*.bmp
+*.jsonl
+*.path
+*.key
+*.kdbx
+*.exe
+*.dll
+.env
+.env.*
+__pycache__/
+
+# Local device connection profile (never commit)
+*.local

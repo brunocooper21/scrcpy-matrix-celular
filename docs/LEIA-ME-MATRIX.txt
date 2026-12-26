@@ -1,0 +1,2 @@
+Consulte docs/MANUAL.md para conexão, edição de fluxos e uso responsável.
+Os avisos e o estado de testes estão em README.md, NOTICE, THIRD-PARTY-NOTICES.md e docs/VALIDACAO.md.
